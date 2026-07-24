@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Recovering Bad Sectors on a Cloned SSD with WinHex &mdash; Sega Lindbergh case study</title>
+<meta name="description" content="A step-by-step case study: locating, re-reading, and patching 16 unreadable sectors on a cloned Sega Lindbergh SSD using WinHex.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #0f1210;
+    --bg-panel: #171c18;
+    --bg-panel-2: #1d231e;
+    --line: #2a322a;
+    --text: #e4e1d3;
+    --text-muted: #8a9285;
+    --amber: #e0a458;
+    --green: #7ec699;
+    --red: #c1443c;
+    --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    --sans: 'IBM Plex Sans', -apple-system, sans-serif;
+  }
+
+  *{ box-sizing: border-box; }
+  html{ scroll-behavior: smooth; }
+
+  body{
+    margin:0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection{ background: var(--red); color: #fff; }
+
+  a{ color: var(--green); text-decoration-color: rgba(126,198,153,0.35); text-underline-offset: 3px; }
+  a:hover{ text-decoration-color: var(--green); }
+
+  code, .mono{ font-family: var(--mono); }
+
+  /* subtle scanline texture over everything, CRT nod without being cheesy */
+  body::before{
+    content:"";
+    position: fixed; inset:0;
+    pointer-events:none;
+    z-index: 50;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(255,255,255,0.012) 0px,
+      rgba(255,255,255,0.012) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+    mix-blend-mode: overlay;
+  }
+
+  .wrap{ max-width: 780px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---------- HERO ---------- */
+  .hero{
+    padding: 88px 0 44px;
+    border-bottom: 1px solid var(--line);
+  }
+  .eyebrow{
+    font-family: var(--mono);
+    font-size: 12.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--amber);
+    display:flex;
+    align-items:center;
+    gap: 10px;
+    margin-bottom: 22px;
+  }
+  .eyebrow .dot{
+    width:7px; height:7px; border-radius:50%;
+    background: var(--red);
+    box-shadow: 0 0 8px 1px rgba(193,68,60,0.7);
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+  @keyframes pulse{
+    0%,100%{ opacity:1; }
+    50%{ opacity:0.35; }
+  }
+  h1{
+    font-family: var(--mono);
+    font-weight: 600;
+    font-size: 34px;
+    line-height: 1.22;
+    letter-spacing: -0.01em;
+    margin: 0 0 14px;
+    color: #f4f2e8;
+  }
+  h1 .accent{ color: var(--green); }
+  .subtitle{
+    font-size: 16.5px;
+    color: var(--text-muted);
+    margin: 0 0 30px;
+    max-width: 58ch;
+  }
+
+  /* signature element: proportional partition map */
+  .diskmap{ margin: 30px 0 14px; }
+  .diskmap-bar{
+    display:flex;
+    width:100%;
+    height: 34px;
+    border-radius: 3px;
+    overflow:hidden;
+    border: 1px solid var(--line);
+  }
+  .diskmap-bar span{
+    height:100%;
+    position:relative;
+    border-right: 1px solid rgba(0,0,0,0.35);
+  }
+  .diskmap-bar span:last-child{ border-right:none; }
+  .seg-1{ background:#2a322a; width:0.23%; }
+  .seg-2{ background:#334033; width:0.69%; }
+  .seg-3{ background: var(--red); width:15.2%; }
+  .seg-4{ background:#3a4a3a; width:3.6%; }
+  .seg-5{ background: var(--bg-panel-2); width:80.3%; }
+  .diskmap-legend{
+    display:flex;
+    flex-wrap:wrap;
+    gap: 18px;
+    margin-top: 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .diskmap-legend .lk{ display:flex; align-items:center; gap:6px; }
+  .diskmap-legend .sw{ width:9px; height:9px; border-radius:2px; display:inline-block; }
+  .diskmap-legend .hot{ color: var(--red); font-weight:600; }
+
+  .meta-row{
+    display:flex; gap: 22px; flex-wrap:wrap;
+    font-family: var(--mono); font-size: 12.5px; color: var(--text-muted);
+    margin-top: 26px;
+  }
+  .meta-row b{ color: var(--text); font-weight:500; }
+
+  /* ---------- SECTIONS ---------- */
+  section{ padding: 46px 0; border-bottom: 1px solid var(--line); }
+  section:last-of-type{ border-bottom: none; }
+
+  .step-head{
+    display:flex;
+    align-items:baseline;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .step-num{
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--bg);
+    background: var(--amber);
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-weight: 600;
+    flex-shrink:0;
+  }
+  h2{
+    font-family: var(--mono);
+    font-size: 21px;
+    font-weight: 600;
+    margin: 0;
+    color: #f4f2e8;
+    letter-spacing: -0.01em;
+  }
+  h3{
+    font-family: var(--mono);
+    font-size: 15px;
+    color: var(--amber);
+    margin: 26px 0 10px;
+    font-weight: 500;
+  }
+
+  p{ margin: 0 0 14px; color: var(--text); }
+  p.lede{ color: var(--text); }
+  .text-muted{ color: var(--text-muted); }
+
+  ul.steplist{ margin: 0 0 16px; padding-left: 0; list-style:none; }
+  ul.steplist li{
+    position:relative;
+    padding-left: 22px;
+    margin-bottom: 8px;
+    color: var(--text);
+  }
+  ul.steplist li::before{
+    content:"›";
+    position:absolute; left:0; top:0;
+    color: var(--green);
+    font-weight:700;
+  }
+
+  .codeline{
+    font-family: var(--mono);
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--green);
+    padding: 12px 16px;
+    border-radius: 4px;
+    font-size: 14px;
+    color: var(--green);
+    margin: 14px 0 18px;
+    overflow-x:auto;
+    white-space: pre;
+  }
+
+  .note{
+    background: rgba(224,164,88,0.08);
+    border: 1px solid rgba(224,164,88,0.28);
+    border-radius: 5px;
+    padding: 14px 18px;
+    font-size: 14.5px;
+    margin: 18px 0;
+  }
+  .note b{ color: var(--amber); }
+
+  /* tables */
+  table{
+    width:100%;
+    border-collapse: collapse;
+    margin: 8px 0 22px;
+    font-size: 14px;
+  }
+  th, td{
+    text-align:left;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+  }
+  th{
+    background: var(--bg-panel);
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  td{ font-family: var(--mono); font-size: 13.5px; color: var(--text); background: var(--bg); }
+  tr.hot td{ background: rgba(193,68,60,0.10); color: #f0d8d6; }
+
+  /* figures */
+  figure{ margin: 26px 0; }
+  figure img{
+    width:100%;
+    display:block;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+  }
+  figcaption{
+    font-size: 13px;
+    color: var(--text-muted);
+    margin-top: 10px;
+    line-height:1.5;
+  }
+  figcaption b{ color: var(--text); }
+  figcaption code{ color: var(--green); }
+
+  /* takeaways */
+  .takeaways{ list-style:none; padding:0; margin:0; }
+  .takeaways li{
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    display:flex; gap:14px;
+  }
+  .takeaways li:first-child{ border-top:none; }
+  .takeaways .tick{
+    font-family: var(--mono);
+    color: var(--green);
+    flex-shrink:0;
+  }
+
+  footer{
+    padding: 40px 0 80px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  footer a{ color: var(--text-muted); }
+
+  code.inline{
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    padding: 1px 6px;
+    border-radius: 3px;
+    color: var(--green);
+    font-size: 0.92em;
+  }
+
+  @media (max-width: 600px){
+    .hero{ padding: 60px 0 32px; }
+    h1{ font-size: 27px; }
+    h2{ font-size: 18px; }
+    .wrap{ padding: 0 18px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <!-- ============ HERO ============ -->
+  <header class="hero">
+    <div class="eyebrow"><span class="dot"></span> arcade hardware &middot; disk recovery</div>
+    <h1>Recovering bad sectors on a cloned SSD <span class="accent">with WinHex</span></h1>
+    <p class="subtitle">A Sega Lindbergh case study: locating 16 unreadable sectors on a cloned arcade
+      SSD, re-reading them from the source disk, and patching them back into the image &mdash;
+      byte by byte, without re-cloning 112&nbsp;GB from scratch.</p>
+
+    <div class="diskmap">
+      <div class="diskmap-bar" role="img" aria-label="Disk partition map, 259MB, 769MB, 17GB, 4GB, 89.79GB free space">
+        <span class="seg-1"></span><span class="seg-2"></span><span class="seg-3"></span><span class="seg-4"></span><span class="seg-5"></span>
+      </div>
+      <div class="diskmap-legend">
+        <span class="lk"><span class="sw" style="background:#2a322a"></span>259&nbsp;MB</span>
+        <span class="lk"><span class="sw" style="background:#334033"></span>769&nbsp;MB</span>
+        <span class="lk"><span class="sw" style="background:var(--red)"></span><span class="hot">17.00&nbsp;GB &mdash; bad sectors here</span></span>
+        <span class="lk"><span class="sw" style="background:#3a4a3a"></span>4.00&nbsp;GB</span>
+        <span class="lk"><span class="sw" style="background:var(--bg-panel-2)"></span>89.79&nbsp;GB free</span>
+      </div>
+    </div>
+
+    <div class="meta-row">
+      <span>drive: <b>Kingston SA400S37120G</b></span>
+      <span>bad sectors: <b>16</b></span>
+      <span>recovered: <b>16 / 16</b></span>
+      <span>tool: <b>WinHex 15.1</b></span>
+    </div>
+  </header>
+
+  <!-- ============ INTRO ============ -->
+  <section>
+    <p class="lede">When cloning an original Sega Lindbergh SSD (through the stock SATA-to-IDE adapter),
+      the cloning software reported <b>16 unreadable sectors</b> out of 234,441,648 total. The destination
+      image had those sectors filled with the placeholder pattern <code class="inline">UNREADABLESECTOR</code>.
+      This walkthrough covers how those sectors were located, selectively re-read, and patched back into
+      the clone image &mdash; and how the resulting disk was confirmed working on the original arcade hardware.</p>
+  </section>
+
+  <!-- ============ STEP 1 ============ -->
+  <section id="step-1">
+    <div class="step-head"><span class="step-num">01</span><h2>Read the cloning log</h2></div>
+    <p>The cloning log listed exactly which sectors failed, and confirmed the destination file was
+      patched with a recognizable placeholder pattern wherever a sector could not be read from the source disk.</p>
+    <figure>
+      <img src="images/01_cloning_log.jpg" alt="Cloning log showing 16 unreadable sectors and the UNREADABLESECTOR placeholder summary" loading="lazy">
+      <figcaption><b>Fig. 1</b> &mdash; 16 individual bad sectors listed, and the summary confirming
+        they were filled with the <code>UNREADABLESECTOR</code> placeholder.</figcaption>
+    </figure>
+  </section>
+
+  <!-- ============ STEP 2 ============ -->
+  <section id="step-2">
+    <div class="step-head"><span class="step-num">02</span><h2>Check whether the bad sectors matter</h2></div>
+    <p>Before doing anything else, it's worth checking <i>where</i> those sectors physically sit on disk
+      &mdash; inside a real partition, or in unallocated free space, where it wouldn't matter at all.</p>
+    <p>Using the partition layout reported by Disk Management and converting each partition size to
+      512-byte sectors, a cumulative sector map shows exactly which partition each bad sector number falls into.</p>
+    <figure>
+      <img src="images/02_partition_layout.jpg" alt="Disk Management showing the partition layout" loading="lazy">
+      <figcaption><b>Fig. 2</b> &mdash; All 16 bad sectors landed inside the 17.00&nbsp;GB partition
+        (active data) &mdash; not in the 89.79&nbsp;GB of free space. Recovery was worth pursuing.</figcaption>
+    </figure>
+    <table>
+      <thead><tr><th>Partition</th><th>Size</th><th>Sector range (approx.)</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>259 MB</td><td>0 &ndash; 530,432</td></tr>
+        <tr><td>2</td><td>769 MB</td><td>530,432 &ndash; 2,105,344</td></tr>
+        <tr class="hot"><td>3 &mdash; bad sectors here</td><td>17.00 GB</td><td>2,105,344 &ndash; 37,756,928</td></tr>
+        <tr><td>4</td><td>4.00 GB</td><td>37,756,928 &ndash; 46,145,536</td></tr>
+        <tr><td>free space</td><td>89.79 GB</td><td>46,145,536 &ndash; end of disk</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ============ STEP 3 ============ -->
+  <section id="step-3">
+    <div class="step-head"><span class="step-num">03</span><h2>Group consecutive sectors</h2></div>
+    <p>Instead of handling 16 individual sectors, group any that are numerically consecutive &mdash;
+      this turns 16 operations into just 4.</p>
+    <table>
+      <thead><tr><th>Group</th><th>Sectors</th><th>Count</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>7,159,808</td><td>1</td></tr>
+        <tr><td>2</td><td>7,160,576 &ndash; 7,160,587</td><td>12</td></tr>
+        <tr><td>3</td><td>7,162,112 &ndash; 7,162,113</td><td>2</td></tr>
+        <tr><td>4</td><td>7,163,648</td><td>1</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ============ STEP 4 ============ -->
+  <section id="step-4">
+    <div class="step-head"><span class="step-num">04</span><h2>Convert sectors to byte offsets</h2></div>
+    <p>Sector size on this drive is 512 bytes, so:</p>
+    <div class="codeline">byte offset = sector number &times; 512</div>
+    <p>Convert the result to hexadecimal (any calculator in &ldquo;Programmer&rdquo; mode works):</p>
+    <table>
+      <thead><tr><th>Group start sector</th><th>Byte offset (dec)</th><th>Byte offset (hex)</th></tr></thead>
+      <tbody>
+        <tr><td>7,159,808</td><td>3,665,821,696</td><td>DA800000</td></tr>
+        <tr><td>7,160,576</td><td>3,666,215,936</td><td>DA860000</td></tr>
+        <tr><td>7,162,112</td><td>3,667,001,344</td><td>DA920000</td></tr>
+        <tr><td>7,163,648</td><td>3,667,787,776</td><td>DA9E0000</td></tr>
+      </tbody>
+    </table>
+    <div class="note"><b>Side note &mdash;</b> all four offsets land on 64&nbsp;KB
+      (<code class="inline">0x10000</code>) boundaries, the typical erase-block size on NAND flash.
+      That's a strong hint the failures were caused by a handful of struggling flash erase blocks,
+      not random bit-level corruption &mdash; and therefore worth retrying, since SSD controllers
+      often succeed on a second read attempt even when the first one times out.</div>
+  </section>
+
+  <!-- ============ STEP 5 ============ -->
+  <section id="step-5">
+    <div class="step-head"><span class="step-num">05</span><h2>Re-read the bad sectors from source</h2></div>
+    <p>Using the disk cloning tool's &ldquo;clone range&rdquo; feature (source = physical disk, not the
+      destination image), re-copy only the affected sector ranges into small standalone files:</p>
+    <ul class="steplist">
+      <li><b>Start sector:</b> the group's first sector number</li>
+      <li><b>Number of sectors:</b> the count from the table above</li>
+      <li><b>Destination:</b> a new small file, named after the sector number</li>
+      <li>Leave <b>&ldquo;avoid damaged areas&rdquo;</b> unchecked so it still attempts the read</li>
+    </ul>
+    <figure>
+      <img src="images/03_clone_dialog.jpg" alt="Clone Disk dialog set to copy a targeted sector range" loading="lazy">
+      <figcaption><b>Fig. 3</b> &mdash; Cloning tool set up to re-read only a specific sector range
+        instead of the whole disk.</figcaption>
+    </figure>
+    <p>Repeat for each of the 4 groups. On the first pass, some sectors may still fail &mdash; that's
+      expected. Simply retry the <i>same range</i> again; SSD controllers frequently succeed on a
+      second or third attempt.</p>
+    <figure>
+      <img src="images/04_group1_success.jpg" alt="Group 1 retry log showing 0 bad sectors" loading="lazy">
+      <figcaption><b>Fig. 4</b> &mdash; Group 1 (single sector) succeeded on retry: 1 sector copied,
+        0 bad sectors this time.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/05_group2_partial.jpg" alt="Group 2 first attempt log showing 5 sectors still bad" loading="lazy">
+      <figcaption><b>Fig. 5</b> &mdash; Group 2 (12 sectors), first attempt: only 7 of 12 recovered,
+        5 still bad. The log lists exactly which ones to retry.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/06_group2_success.jpg" alt="Group 2 retry log showing all 12 sectors recovered" loading="lazy">
+      <figcaption><b>Fig. 6</b> &mdash; Same 12-sector range retried as a whole: all 12 recovered
+        this time, 0 bad sectors.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/07_recovered_files.jpg" alt="Folder listing showing four recovered sector files" loading="lazy">
+      <figcaption><b>Fig. 7</b> &mdash; All 4 recovered sector groups saved as small standalone
+        files, ready to be patched back in.</figcaption>
+    </figure>
+  </section>
+
+  <!-- ============ STEP 6 ============ -->
+  <section id="step-6">
+    <div class="step-head"><span class="step-num">06</span><h2>Patch the sectors into the image</h2></div>
+    <p>With all bad sectors successfully re-read into small files, open the main disk image in a hex
+      editor (WinHex, here) in <b>in-place editing mode</b>:</p>
+    <ul class="steplist">
+      <li>Open the recovered sector file, select all (<code class="inline">Ctrl+A</code>), copy (<code class="inline">Ctrl+C</code>)</li>
+      <li>Switch to the main image, jump to the corresponding byte offset (<i>Position &rarr; Go To Offset</i>, hex, relative to beginning)</li>
+      <li><b>Verify</b> the bytes at that offset actually show the <code class="inline">UNREADABLESECTOR</code>
+        placeholder in the ASCII pane &mdash; confirming the exact right spot before overwriting anything</li>
+      <li><i>Edit &rarr; Clipboard Data &rarr; Write</i> to overwrite the placeholder with the real recovered data</li>
+      <li>Confirm the write, then re-check the offset &mdash; the placeholder should be gone</li>
+    </ul>
+    <figure>
+      <img src="images/08_goto_offset.jpg" alt="Go To Offset dialog in WinHex" loading="lazy">
+      <figcaption><b>Fig. 8</b> &mdash; Jumping to the exact byte offset in hexadecimal, relative to
+        the beginning of the file.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/09_before_write.jpg" alt="Hex view before writing, showing the UNREADABLESECTOR placeholder" loading="lazy">
+      <figcaption><b>Fig. 9</b> &mdash; Verification before writing: the <code>UNREADABLESECTOR</code>
+        pattern is visible in the ASCII column, confirming the offset is correct.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/10_after_write.jpg" alt="Hex view after writing, showing real recovered data and updated write time" loading="lazy">
+      <figcaption><b>Fig. 10</b> &mdash; After the write: the placeholder is gone, replaced by real
+        binary data, and the file's <b>Last write time</b> confirms the patch was applied.</figcaption>
+    </figure>
+    <p>Repeat for all 4 groups.</p>
+  </section>
+
+  <!-- ============ STEP 7 ============ -->
+  <section id="step-7">
+    <div class="step-head"><span class="step-num">07</span><h2>Verify, then test on real hardware</h2></div>
+    <p>Once all groups are patched, run a full-file text search for the string
+      <code class="inline">UNREADABLESECTOR</code> across the entire image. No matches confirms every
+      placeholder has been replaced. On a 100+&nbsp;GB image over an IDE-speed interface, this search
+      can take 20&ndash;30 minutes.</p>
+    <p>The real test came after: installing the patched clone &mdash; on a physically different SSD
+      from the original &mdash; into the Lindbergh cabinet. The system re-applied its own ATA lock to
+      the new disk automatically at boot, exactly as it would to a factory disk, and the game loaded
+      normally. That confirmed the recovered sectors were byte-accurate, and that the Lindbergh's disk
+      lock isn't tied to a specific drive's serial number &mdash; just to a disk being unlocked and
+      present at boot.</p>
+  </section>
+
+  <!-- ============ TAKEAWAYS ============ -->
+  <section id="takeaways">
+    <div class="step-head"><h2 style="margin-left:0">Key takeaways</h2></div>
+    <ul class="takeaways">
+      <li><span class="tick">01</span><span>Cloning tools that fill unreadable sectors with a
+        placeholder pattern make it easy to find and target exactly which bytes need fixing later.</span></li>
+      <li><span class="tick">02</span><span>Converting sector numbers to byte offsets is just
+        <code class="inline">sector &times; sector_size</code>, then convert to hex.</span></li>
+      <li><span class="tick">03</span><span>Grouping consecutive bad sectors minimizes the number
+        of retry/patch operations.</span></li>
+      <li><span class="tick">04</span><span>Bad sectors aligned to 64&nbsp;KB boundaries signal NAND
+        erase-block issues on an SSD &mdash; often recoverable with retries, unlike genuine mechanical
+        HDD bad sectors.</span></li>
+      <li><span class="tick">05</span><span>Always verify the placeholder pattern is present at the
+        target offset <i>before</i> writing, to avoid overwriting good data due to an offset
+        miscalculation.</span></li>
+    </ul>
+  </section>
+
+  <footer>
+    Sega Lindbergh &middot; SSD recovery case study &middot; written up for publication on GitHub Pages
+  </footer>
+
+</div>
+</body>
+</html>
