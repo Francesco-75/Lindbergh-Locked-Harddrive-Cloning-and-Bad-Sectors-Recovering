@@ -343,6 +343,32 @@
       image had those sectors filled with the placeholder pattern <code class="inline">UNREADABLESECTOR</code>.
       This walkthrough covers how those sectors were located, selectively re-read, and patched back into
       the clone image &mdash; and how the resulting disk was confirmed working on the original arcade hardware.</p>
+    <figure>
+      <img src="images/00_original_disk.jpg" alt="Original Sega factory-labeled SSD supplied through official Sega service channels" loading="lazy">
+      <figcaption><b>Fig. 0</b> &mdash; The original SSD this clone was made from: a factory-labeled
+        Sega drive supplied through official Sega service channels.</figcaption>
+    </figure>
+    <div class="note"><b>Why do this at all &mdash;</b> this whole procedure is a workaround, not the
+      intended path. Sega's official route for replacing a Lindbergh drive is reinstalling from the
+      official installation DVD. This route makes sense only when that DVD isn't available, or when
+      there's no compatible external DVD drive on hand to run the install &mdash; cloning an existing
+      working drive sector-by-sector sidesteps both problems, at the cost of the extra recovery work
+      shown below.</div>
+  </section>
+
+  <!-- ============ STEP 0 ============ -->
+  <section id="step-0">
+    <div class="step-head"><span class="step-num">00</span><h2>Unlock the source disk first</h2></div>
+    <p>Before any of this can happen, the original disk has to be unlocked. Lindbergh drives are
+      ATA-locked by the arcade board itself, so a locked disk can't even be read by a normal PC &mdash;
+      let alone cloned. This has to be the very first step, done with a dedicated unlock tool
+      before the disk is connected for cloning.</p>
+    <figure>
+      <img src="images/00_unlock_disk.jpg" alt="Command prompt running the ATA unlock tool against the physical drive, showing Unlock Okay!" loading="lazy">
+      <figcaption><b>Fig. 0.1</b> &mdash; Running the ATA unlock utility against the physical drive
+        (<code>checker -u 0</code>). The <code>Unlock Okay!</code> response confirms the disk is now
+        accessible and ready to be cloned.</figcaption>
+    </figure>
   </section>
 
   <!-- ============ STEP 1 ============ -->
@@ -504,6 +530,11 @@
       normally. That confirmed the recovered sectors were byte-accurate, and that the Lindbergh's disk
       lock isn't tied to a specific drive's serial number &mdash; just to a disk being unlocked and
       present at boot.</p>
+    <figure>
+      <img src="images/11_boot_success.jpg" alt="Lindbergh cabinet booting the game from the new cloned disk, showing the Please Wait loading screen" loading="lazy">
+      <figcaption><b>Fig. 11</b> &mdash; The new disk, written with the recovered clone image, booting
+        the game normally on the original cabinet.</figcaption>
+    </figure>
   </section>
 
   <!-- ============ TAKEAWAYS ============ -->
